@@ -30,6 +30,21 @@ requires_postgres = pytest.mark.skipif(not TEST_POSTGRES_URL, reason="set TEST_P
 
 
 @pytest.fixture(autouse=True)
+def _no_real_aws(tmp_path_factory, monkeypatch: pytest.MonkeyPatch):
+    """Every test: fake credentials and no credential files, so nothing can sign in to a real AWS account,
+    even on a laptop with ~/.aws/credentials or AWS_PROFILE set. Photo tests add moto on top."""
+    nowhere = tmp_path_factory.getbasetemp() / "no-aws-config"
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "testing")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(nowhere / "credentials"))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(nowhere / "config"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+
+@pytest.fixture(autouse=True)
 def _fresh_settings():
     config.get_settings.cache_clear()
     yield
