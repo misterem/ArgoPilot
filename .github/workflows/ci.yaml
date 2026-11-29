@@ -153,3 +153,30 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash ci/audit/simulate_gates.sh
+
+  # The repository ruleset on main requires checks named exactly "test" and "audit". These two jobs
+  # carry those names and pass only when every job they stand for succeeded (failed, cancelled or
+  # skipped all count as not passing). A new test or audit job must be added to the matching `needs`.
+  test:
+    if: always()
+    needs: [api-tests, ui-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All test jobs passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+
+  audit:
+    if: always()
+    needs: [audit-python, audit-frontend, audit-gate-simulation]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All audit jobs passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
