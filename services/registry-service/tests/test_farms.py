@@ -58,6 +58,8 @@ def test_delete_farm_after_its_plots(client):
     for plot in client.get("/v1/plots", params={"farm_id": EAST_FARM}).json():
         assert client.delete(f"/v1/plots/{plot['id']}").status_code == 204
     assert client.delete(f"/v1/farms/{EAST_FARM}").status_code == 204
+    assert_problem(client.get(f"/v1/farms/{EAST_FARM}"), 404, "NOT_FOUND")
+    assert [farm["id"] for farm in client.get("/v1/farms").json()] == [DEMO_FARM]
 
 
 @pytest.mark.parametrize(("farm_id", "area"), [(DEMO_FARM, 1800), (EAST_FARM, 1900)])

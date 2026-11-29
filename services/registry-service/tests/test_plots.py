@@ -91,6 +91,8 @@ def test_coordinate_bounds_are_inclusive(client, plot_body, field, value):
 def test_planting_today_is_allowed(client, plot_body):
     response = client.post("/v1/plots", json={**plot_body, "planting_date": date.today().isoformat()})
     assert response.status_code == 201
+    stored = client.get(f"/v1/plots/{response.json()['id']}").json()
+    assert stored["planting_date"] == date.today().isoformat()
 
 
 @pytest.mark.parametrize("field", sorted(PLOT_FIELDS - {"id"}))
@@ -131,6 +133,10 @@ def test_duplicate_name_on_same_farm_is_conflict(client, plot_body):
 def test_same_name_on_another_farm_is_allowed(client, plot_body):
     response = client.post("/v1/plots", json={**plot_body, "farm_id": EAST_FARM, "name": "North block"})
     assert response.status_code == 201
+    created = response.json()
+    assert (created["farm_id"], created["name"]) == (EAST_FARM, "North block")
+    north_blocks = [p for p in client.get("/v1/plots").json() if p["name"] == "North block"]
+    assert sorted(p["farm_id"] for p in north_blocks) == sorted([DEMO_FARM, EAST_FARM])
 
 
 def test_unknown_plot_is_404(client):

@@ -13,6 +13,8 @@ AgroPilot helps growers manage crops. Services live under `services/`, each its 
 
 Production (EC2, user `ubuntu`, repo at `/home/ubuntu/ArgoPilot`): every push to `main` runs `.github/workflows/deploy.yaml`, which SSHes in, resets the repo to the run's commit and runs `deploy/deploy.sh` (installs Docker/uv/Node if missing, PostgreSQL 16 in Docker, writes every `.env` from scratch, installs the `*.service` units committed next to each service, health-checks all four). It must stay safe on a clean instance and on a re-run. Actions secrets: `EC2_HOST`, `EC2_SSH_KEY`, `POSTGRES_PASSWORD`. Only the frontend (3000) listens publicly.
 
+CI (`.github/workflows/ci.yaml`, every pull request into `main`): one job per Python service runs `uv run pytest -n auto --cov` (random order via pytest-randomly, branch coverage with `fail_under = 100` in each `pyproject.toml`, HTML report uploaded even on failure); registry's job also runs against a `postgres:16` service container. A `ui-tests` job runs the Playwright grower's path (`services/frontend/tests/`) in Chromium against the whole stack, with Open-Meteo faked (`tests/stack/fake-open-meteo.mjs`), AWS pointed at a dead endpoint, and North block replanted 60 days ago in a temp copy of the seed (its seeded season ended 2026-07-23). Audits fail only on **critical**: `npm audit --audit-level=critical` for the frontend; for each Python service `uv audit --output-format json` piped through `ci/audit/uv_audit_gate.py` (the report has no severity, so it looks each advisory up on GitHub/OSV: label "critical" or CVSS ≥ 9.0; an advisory with no severity found also fails). `ci/audit/simulate_gates.sh` proves both thresholds with the report fixtures in `ci/audit/fixtures/` (critical fails, high passes, real lockfile passes); never add a vulnerable package to a lockfile to test them.
+
 Whole stack, from the repo root: `uv run start.py` (setup + all four services, Ctrl+C stops all; PyCharm run configuration "Start AgroPilot"). It never overwrites `.env` files and never creates tables in PostgreSQL. Per-service commands below.
 
 ### registry-service
@@ -25,11 +27,11 @@ cp .env.example .env                      # DATABASE_URL is required (no default
 bash seed_registry.sh                     # recreate registry.db from scratch (needs the sqlite3 CLI)
 uv run python scripts/setup_db.py         # new empty DB (e.g. Postgres): schema + the 15 seed rows, refuses if tables exist
 uv run uvicorn main:app --host 127.0.0.1 --port 8000
-uv run pytest                             # all tests
+uv run pytest -n auto --cov              # all tests, parallel, random order, must stay at 100% branch coverage
 uv run pytest tests/test_plots.py::test_patch_changes_only_sent_fields   # one test
 uv run pytest -k duplicate                # by name
 # Postgres run: docker run --rm -d --name registry-pg -e POSTGRES_PASSWORD=pg -p 55432:5432 postgres:16
-TEST_POSTGRES_URL=postgresql://postgres:pg@127.0.0.1:55432/postgres uv run pytest   # DROPs schema public before every test: throwaway DB only
+TEST_POSTGRES_URL=postgresql://postgres:pg@127.0.0.1:55432/postgres uv run pytest   # creates registry_test_<worker> databases on that server and DROPs schema public in them before every test: throwaway server only
 uv run python scripts/measure_latency.py --base-url http://127.0.0.1:8000 --seconds 60   # NFR p95 check
 ```
 
@@ -65,6 +67,7 @@ npm install
 cp .env.example .env.local                # REGISTRY_URL, WEATHER_URL, PLANNER_URL
 npm run dev                               # http://localhost:3000
 npm test                                  # Vitest: src/lib/*.test.ts
+npm run test:e2e                          # Playwright (tests/): starts its own offline stack on 18000-18002/13000, fake Open-Meteo on 18090; `-- --ui` to watch
 npm run lint && npm run build
 ```
 
@@ -79,7 +82,7 @@ The Python services have no linter or formatter configured; the frontend uses ES
 - **Validation is split in two.** Field rules (positive areas/spacings, lat/lon bounds, `YYYY-MM-DD` and not-future planting date, `extra="forbid"`) live in `models.py`. Catalogue and farm existence checks are done in `plots.py` against the DB and return 422 `Unknown <thing>`. Duplicate plot names are detected by catching `sqlalchemy.exc.IntegrityError` and checking `db_errors.is_unique_violation`, giving 409.
 - **PATCH semantics:** `*Patch` models subclass `models.Patch`; every field is optional but explicit `null` is rejected, and `.changes()` returns only the fields that were sent.
 - **Catalogue routes** are generated in a loop from the `CATALOGUES` dict in `catalogue.py`. Only GET is registered, which is what makes other methods return 405.
-- **Tests:** the `client` fixture in `tests/conftest.py` runs `seed_registry.sh` into a temp dir and points `DATABASE_URL` at it; with `TEST_POSTGRES_URL` set it runs against that Postgres instead (dropping schema `public` first). Seed IDs (`DEMO_FARM`, `EAST_FARM`, `NORTH_BLOCK`) are constants there. Use `assert_problem()` to check error responses. `conftest.py` sets a placeholder `DATABASE_URL` before importing `main` (which exits without one) and clears the cached settings (`config.get_settings.cache_clear()`) around every test.
+- **Tests:** the `client` fixture in `tests/conftest.py` runs `seed_registry.sh` into a temp dir and points `DATABASE_URL` at it; with `TEST_POSTGRES_URL` set it also runs against that Postgres server, in a database of its own per xdist worker (`postgres_url` fixture; schema `public` dropped before every test). Seed IDs (`DEMO_FARM`, `EAST_FARM`, `NORTH_BLOCK`) are constants there. Use `assert_problem()` to check error responses. Photo tests (`tests/test_photos.py`) run against a moto fake S3 (`s3` fixture, its own bucket name via `AWS_S3_BUCKET`); the autouse `_no_real_aws` fixture gives every test fake credentials and no `~/.aws` files, so no test can reach a real account. `conftest.py` sets a placeholder `DATABASE_URL` before importing `main` (which exits without one) and clears the cached settings (`config.get_settings.cache_clear()`) around every test.
 
 ## Architecture (weather-service)
 

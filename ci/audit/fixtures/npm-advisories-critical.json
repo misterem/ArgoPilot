@@ -1,0 +1,24 @@
+{
+  "next": [
+    {
+      "id": 900001,
+      "url": "https://example.invalid/fixture-critical",
+      "title": "Fixture: critical advisory on next (not a real advisory)",
+      "severity": "critical",
+      "vulnerable_versions": ">=0.0.0",
+      "cwe": ["CWE-94"],
+      "cvss": {"score": 9.8, "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}
+    }
+  ],
+  "minimatch": [
+    {
+      "id": 900002,
+      "url": "https://example.invalid/fixture-moderate",
+      "title": "Fixture: moderate advisory on minimatch (not a real advisory)",
+      "severity": "moderate",
+      "vulnerable_versions": ">=0.0.0",
+      "cwe": ["CWE-405"],
+      "cvss": {"score": 5.3, "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"}
+    }
+  ]
+}

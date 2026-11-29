@@ -1,0 +1,182 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  api-tests:
+    name: tests (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [registry-service, weather-service, planner-service]
+    # registry-service also runs every DB test against PostgreSQL; each xdist worker gets its own database.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pg
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TEST_POSTGRES_URL: ${{ matrix.service == 'registry-service' && 'postgresql://postgres:pg@127.0.0.1:5432/postgres' || '' }}
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # Random order (pytest-randomly) and parallel workers; fail_under in pyproject.toml is the coverage bar.
+      - name: Run tests with branch coverage
+        run: uv run pytest -n auto --cov --cov-report=term --cov-report=html
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/htmlcov/
+
+  # The grower's path in a real browser, against the whole stack with Open-Meteo faked and AWS unreachable.
+  ui-tests:
+    name: UI test (Playwright)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      # Belt and braces: the stack is configured never to call these, and now it cannot.
+      - name: Make Open-Meteo and AWS unreachable
+        run: |
+          for host in api.open-meteo.com s3.amazonaws.com s3.us-east-1.amazonaws.com sts.amazonaws.com; do
+            echo "127.0.0.1 $host" | sudo tee -a /etc/hosts
+          done
+
+      - name: Install dependencies
+        run: |
+          command -v sqlite3 >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq sqlite3; }
+          npm ci
+          for service in registry-service weather-service planner-service; do
+            (cd "../$service" && uv sync --locked)
+          done
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run the grower's path
+        run: npx playwright test
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            services/frontend/playwright-report/
+            services/frontend/test-results/
+
+  # Fails only on a critical advisory; everything else is printed and the job stays green.
+  audit-python:
+    name: audit (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [registry-service, weather-service, planner-service]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      # uv audit exits 1 whenever it finds anything, so its exit code is not the gate; the report is.
+      - name: Audit the lockfile
+        working-directory: services/${{ matrix.service }}
+        run: |
+          status=0
+          uv audit --locked --preview-features audit-command,json-output --output-format json > "$RUNNER_TEMP/audit.json" || status=$?
+          if [ "$status" -gt 1 ]; then echo "uv audit failed (exit $status)" >&2; exit "$status"; fi
+
+      - name: Fail on critical advisories only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # advisory lookups; 60 an hour without it
+        run: uv run --no-project python ci/audit/uv_audit_gate.py "$RUNNER_TEMP/audit.json"
+
+  audit-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      - name: Fail on critical advisories only
+        run: npm audit --audit-level=critical
+
+  # Fixture reports prove both gates' threshold even while the real lockfiles are clean.
+  audit-gate-simulation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      - name: Critical fails, high passes, real lockfile passes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash ci/audit/simulate_gates.sh
+
+  # The repository ruleset on main requires checks named exactly "test" and "audit". These two jobs
+  # carry those names and pass only when every job they stand for succeeded (failed, cancelled or
+  # skipped all count as not passing). A new test or audit job must be added to the matching `needs`.
+  test:
+    if: always()
+    needs: [api-tests, ui-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All test jobs passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+
+  audit:
+    if: always()
+    needs: [audit-python, audit-frontend, audit-gate-simulation]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All audit jobs passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
