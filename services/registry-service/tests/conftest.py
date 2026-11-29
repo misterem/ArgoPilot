@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import make_url, text
 
 # main.py refuses to import without DATABASE_URL. Overwrite (not setdefault) any shell value with a file
 # that never exists, so a test that forgets to set its own URL gets 503, never a real database.
@@ -36,15 +36,27 @@ def _fresh_settings():
     config.get_settings.cache_clear()
 
 
+@pytest.fixture(scope="session")
+def postgres_url(worker_id: str) -> str:
+    """This xdist worker's own database on the TEST_POSTGRES_URL server, so parallel workers never share one."""
+    name = f"registry_test_{worker_id}"
+    admin = db.get_engine(db.engine_url(TEST_POSTGRES_URL))
+    with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
+    return make_url(TEST_POSTGRES_URL).set(database=name).render_as_string(hide_password=False)
+
+
 @pytest.fixture(params=BACKENDS)
 def client(request, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    """A client backed by a freshly seeded database (SQLite in a temp folder, or Postgres)."""
+    """A client backed by a freshly seeded database (SQLite in a temp folder, or this worker's Postgres database)."""
     if request.param == "postgres":
-        with db.get_engine(db.engine_url(TEST_POSTGRES_URL)).begin() as conn:
+        url = request.getfixturevalue("postgres_url")
+        with db.get_engine(db.engine_url(url)).begin() as conn:
             conn.exec_driver_sql("DROP SCHEMA public CASCADE")
             conn.exec_driver_sql("CREATE SCHEMA public")
             load(conn, "schema.sql", "catalogue.sql", "demo.sql")
-        monkeypatch.setenv("DATABASE_URL", TEST_POSTGRES_URL)
+        monkeypatch.setenv("DATABASE_URL", url)
     else:
         path = tmp_path / "registry.db"
         subprocess.run(["bash", str(SERVICE_DIR / "seed_registry.sh"), str(path)], check=True, capture_output=True)

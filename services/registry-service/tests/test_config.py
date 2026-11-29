@@ -12,7 +12,7 @@ import config
 import db
 import db_errors
 import schema
-from conftest import assert_problem
+from conftest import DEMO_FARM, EAST_FARM, assert_problem
 from main import app
 
 
@@ -111,7 +111,9 @@ def test_sqlite_path_with_special_characters(tmp_path, monkeypatch):
     _seed(path)
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{path}")
     with TestClient(app) as c:
-        assert c.get("/v1/farms").status_code == 200
+        response = c.get("/v1/farms")
+    assert response.status_code == 200
+    assert {farm["id"] for farm in response.json()} == {DEMO_FARM, EAST_FARM}
 
 
 class _TimingOutEngine:

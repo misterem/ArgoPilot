@@ -2,10 +2,17 @@ import os
 import subprocess
 import sys
 
+from datetime import datetime, timedelta, timezone
+
+import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 import config
+import main
+import problems
 from conftest import TEST_ENV, assert_problem
+from fakes import ET0, RAIN, good_body
 
 
 def test_health(client):
@@ -84,3 +91,35 @@ def test_fresh_window_longer_than_stale_limit_is_invalid(tmp_path, monkeypatch):
     monkeypatch.setenv("FORECAST_FRESH_HOURS", "30")
     with pytest.raises(config.ConfigError, match="FORECAST_FRESH_HOURS"):
         config.load_settings(tmp_path / "absent.env")
+
+
+def test_describe_keeps_locations_outside_the_request_parts():
+    errors = [{"loc": (), "msg": "bad input"}, {"loc": ("header", "x-key"), "msg": "missing"}]
+    assert problems._describe(errors) == "bad input; header.x-key: missing"
+
+
+def test_real_wiring_serves_today_from_the_provider(monkeypatch):
+    """No dependency overrides: lifespan builds the client, provider and Forecaster with the real clock."""
+    offset = timedelta(seconds=7200)  # good_body() is +02:00
+    today = (datetime.now(timezone.utc) + offset).date()
+    requests = []
+
+    def upstream(request):
+        requests.append(request)
+        return httpx.Response(200, json=good_body(start=today - timedelta(days=1)))
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(main.httpx, "AsyncClient", lambda: real_client(transport=httpx.MockTransport(upstream)))
+    with TestClient(main.app) as client:
+        r = client.get("/v1/forecast", params={"lat": 31.25, "lon": 34.79, "days": 2})
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["stale"] is False
+    assert body["days"] == [
+        {"date": today.isoformat(), "et0_mm": ET0[1], "rain_mm": RAIN[1]},
+        {"date": (today + timedelta(days=1)).isoformat(), "et0_mm": ET0[2], "rain_mm": RAIN[2]},
+    ]
+    assert len(requests) == 1
+    assert requests[0].url.host == "provider.test"
+    assert requests[0].url.params["latitude"] == "31.25"

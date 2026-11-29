@@ -1,13 +1,13 @@
 import pytest
 
 import db
-from conftest import TEST_POSTGRES_URL, assert_problem, requires_postgres
+from conftest import assert_problem, requires_postgres
 
 pytestmark = [requires_postgres, pytest.mark.parametrize("client", ["postgres"], indirect=True)]
 
 
-def test_missing_tables_is_unavailable(client):
-    with db.get_engine(db.engine_url(TEST_POSTGRES_URL)).begin() as conn:
+def test_missing_tables_is_unavailable(client, postgres_url):
+    with db.get_engine(db.engine_url(postgres_url)).begin() as conn:
         conn.exec_driver_sql("DROP SCHEMA public CASCADE")
         conn.exec_driver_sql("CREATE SCHEMA public")
     response = client.get("/v1/plots")

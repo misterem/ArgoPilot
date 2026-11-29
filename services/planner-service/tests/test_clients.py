@@ -80,6 +80,12 @@ async def test_registry_bad_body_is_upstream(fn, handler):
     assert exc.value.service == "registry-service"
 
 
+async def test_json_that_is_not_an_object_is_upstream():
+    with pytest.raises(clients.UpstreamUnavailable) as exc:
+        await call(respond(json=[plot_body()]), clients.get_plot, PLOT_ID)
+    assert (exc.value.service, exc.value.reason) == ("registry-service", "body is not an object")
+
+
 async def test_soil_and_emitter():
     assert await call(respond(json=SOIL), clients.get_soil_water, "loam") == 175
     assert await call(respond(json=EMITTER), clients.get_emitter_flow, "dripnet-pc-1.0") == 1.0
@@ -115,11 +121,18 @@ def _broken(problem):
         del body["stale"]
     elif problem == "no_days":
         del body["days"]
+    elif problem == "string_stale":
+        body["stale"] = "false"
+    elif problem == "empty_fetched_at":
+        body["fetched_at"] = ""
+    elif problem == "numeric_fetched_at":
+        body["fetched_at"] = 1763359200
     return body
 
 
 @pytest.mark.parametrize("problem", ["null_et0", "missing_day", "extra_day", "gap_in_dates", "negative_rain",
-                                     "string_number", "bool_number", "no_stale", "no_days"])
+                                     "string_number", "bool_number", "no_stale", "no_days",
+                                     "string_stale", "empty_fetched_at", "numeric_fetched_at"])
 async def test_bad_forecast_is_upstream_error(problem):
     with pytest.raises(clients.UpstreamUnavailable) as exc:
         await call(respond(json=_broken(problem)), clients.get_forecast, 31.25, 34.79, 7)

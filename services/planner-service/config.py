@@ -42,9 +42,6 @@ def load_settings(env_file: Path | None) -> Settings:
     except ValidationError as exc:
         missing, invalid = [], []
         for err in exc.errors():
-            if not err["loc"]:  # a rule across fields
-                invalid.append(err["msg"].removeprefix("Value error, "))
-                continue
             name = str(err["loc"][0]).upper()
             if err["type"] == "missing" or (err["type"] == "string_too_short" and err.get("input") == ""):
                 missing.append(name)

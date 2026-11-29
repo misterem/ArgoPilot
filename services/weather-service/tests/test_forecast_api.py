@@ -81,10 +81,13 @@ def test_bad_query_is_422(world, query):
     assert upstream.calls == 0
 
 
-@pytest.mark.parametrize("query", ["lat=90&lon=180&days=7", "lat=-90&lon=-180&days=1"])
-def test_bounds_are_inclusive(world, query):
+@pytest.mark.parametrize(("lat", "lon", "days"), [(90, 180, 7), (-90, -180, 1)])
+def test_bounds_are_inclusive(world, lat, lon, days):
     client, _, _ = world
-    assert client.get(f"/v1/forecast?{query}").status_code == 200
+    response = client.get("/v1/forecast", params={"lat": lat, "lon": lon, "days": days})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["lat"], body["lon"], len(body["days"])) == (lat, lon, days)
 
 
 def test_provider_down_no_cache_is_503(world):

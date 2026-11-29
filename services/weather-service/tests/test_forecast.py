@@ -294,3 +294,17 @@ async def test_bad_upstream_value_still_falls_back_to_stale():
     answer = await f.get(31.25, 34.79, 7)
     assert answer.stale is True
     await http.aclose()
+
+
+@pytestmark_anyio
+async def test_fresh_entry_that_no_longer_covers_the_week_is_refetched():
+    # Fetched at 23:30 local with the provider starting yesterday: covers today + 6, but not tomorrow + 6.
+    clock = Clock(datetime(2026, 11, 17, 21, 30, tzinfo=timezone.utc))
+    fetch = FakeFetch(forecast_from(START - timedelta(days=1)), forecast_from())
+    f = make(fetch, clock)
+    await f.get(31.25, 34.79, 7)
+    clock.advance(hours=1)  # 00:30 local on 2026-11-18, still inside the fresh window
+    answer = await f.get(31.25, 34.79, 7)
+    assert len(fetch.calls) == 2
+    assert [d.date for d in answer.days] == [date(2026, 11, 18) + timedelta(days=i) for i in range(7)]
+    assert answer.stale is False

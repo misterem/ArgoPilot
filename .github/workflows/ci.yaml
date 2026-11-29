@@ -1,0 +1,63 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  api-tests:
+    name: tests (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [registry-service, weather-service, planner-service]
+    # registry-service also runs every DB test against PostgreSQL; each xdist worker gets its own database.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pg
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      TEST_POSTGRES_URL: ${{ matrix.service == 'registry-service' && 'postgresql://postgres:pg@127.0.0.1:5432/postgres' || '' }}
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # Random order (pytest-randomly) and parallel workers; fail_under in pyproject.toml is the coverage bar.
+      - name: Run tests with branch coverage
+        run: uv run pytest -n auto --cov --cov-report=term --cov-report=html
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/htmlcov/
+
+  audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/registry-service
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - name: Audit dependencies
+        run: uv audit --locked --preview-features audit-command

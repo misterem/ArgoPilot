@@ -20,4 +20,18 @@ testpaths = ["tests"]
 [dependency-groups]
 dev = [
     "pytest>=9",
+    "pytest-cov>=7.1.0",
+    "pytest-randomly>=5.1.0",
+    "pytest-xdist>=3.8.0",
 ]
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = ["tests/*"]
+# Also measure the test that starts the service in a child process.
+patch = ["subprocess"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 100

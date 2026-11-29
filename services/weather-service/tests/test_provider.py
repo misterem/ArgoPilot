@@ -149,6 +149,13 @@ async def test_unparseable_date_is_failure():
         await fetch(json_handler(body_with(time=times)))
 
 
+async def test_date_that_is_not_a_string_is_failure():
+    times = good_body()["daily"]["time"]
+    times[2] = 20261119
+    with pytest.raises(provider.ProviderError, match="date is not a string"):
+        await fetch(json_handler(body_with(time=times)))
+
+
 async def test_non_consecutive_dates_is_failure():
     times = good_body()["daily"]["time"]
     times[4] = "2026-11-30"
