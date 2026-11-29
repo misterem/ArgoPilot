@@ -1,0 +1,89 @@
+{
+  "schema": {
+    "version": "preview"
+  },
+  "summary": {
+    "audited_packages": 28,
+    "vulnerabilities": 4,
+    "adverse_statuses": 0
+  },
+  "vulnerabilities": [
+    {
+      "dependency": {
+        "name": "starlette",
+        "version": "0.46.2"
+      },
+      "id": "GHSA-jp82-jpqv-5vv3",
+      "display_id": "GHSA-jp82-jpqv-5vv3",
+      "aliases": [
+        "CVE-2026-54282",
+        "PYSEC-2026-248"
+      ],
+      "summary": "Starlette: Unvalidated request path concatenated into authority poisons request.url.hostname",
+      "link": "https://nvd.nist.gov/vuln/detail/CVE-2026-54282",
+      "fix_versions": [
+        "1.3.0"
+      ],
+      "published": "2026-06-15T20:38:08Z",
+      "modified": "2026-09-10T03:50:50.05080009Z"
+    },
+    {
+      "dependency": {
+        "name": "starlette",
+        "version": "0.46.2"
+      },
+      "id": "PYSEC-2026-1942",
+      "display_id": "PYSEC-2026-1942",
+      "aliases": [
+        "CVE-2025-62727",
+        "GHSA-7f5h-v6xp-fcq8"
+      ],
+      "summary": "Starlette vulnerable to O(n^2) DoS via Range header merging in ``starlette.responses.FileResponse``",
+      "link": "https://nvd.nist.gov/vuln/detail/CVE-2025-62727",
+      "fix_versions": [
+        "0.49.1"
+      ],
+      "published": "2026-07-07T16:03:08.430192Z",
+      "modified": "2026-07-07T17:47:58.859983831Z"
+    },
+    {
+      "dependency": {
+        "name": "starlette",
+        "version": "0.46.2"
+      },
+      "id": "GHSA-7f5h-v6xp-fcq8",
+      "display_id": "GHSA-7f5h-v6xp-fcq8",
+      "aliases": [
+        "CVE-2025-62727",
+        "PYSEC-2026-1942"
+      ],
+      "summary": "Starlette vulnerable to O(n^2) DoS via Range header merging in ``starlette.responses.FileResponse``",
+      "link": "https://nvd.nist.gov/vuln/detail/CVE-2025-62727",
+      "fix_versions": [
+        "0.49.1"
+      ],
+      "published": "2025-10-28T20:38:01Z",
+      "modified": "2026-09-10T03:50:29.490992457Z"
+    },
+    {
+      "dependency": {
+        "name": "starlette",
+        "version": "0.46.2"
+      },
+      "id": "PYSEC-2026-248",
+      "display_id": "PYSEC-2026-248",
+      "aliases": [
+        "CVE-2026-54282",
+        "GHSA-jp82-jpqv-5vv3"
+      ],
+      "summary": null,
+      "link": "https://github.com/Kludex/starlette/security/advisories/GHSA-jp82-jpqv-5vv3",
+      "fix_versions": [
+        "1.3.0"
+      ],
+      "published": "2026-06-22T18:16:46.807Z",
+      "modified": "2026-06-27T11:15:06.799060438Z"
+    }
+  ],
+  "adverse_statuses": []
+}

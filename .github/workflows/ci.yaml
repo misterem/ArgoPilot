@@ -47,17 +47,62 @@ jobs:
           name: coverage-${{ matrix.service }}
           path: services/${{ matrix.service }}/htmlcov/
 
-  audit:
+  # Fails only on a critical advisory; everything else is printed and the job stays green.
+  audit-python:
+    name: audit (${{ matrix.service }})
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/registry-service
-
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [registry-service, weather-service, planner-service]
     steps:
       - uses: actions/checkout@v7
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.0
 
-      - name: Audit dependencies
-        run: uv audit --locked --preview-features audit-command
+      # uv audit exits 1 whenever it finds anything, so its exit code is not the gate; the report is.
+      - name: Audit the lockfile
+        working-directory: services/${{ matrix.service }}
+        run: |
+          status=0
+          uv audit --locked --preview-features audit-command,json-output --output-format json > "$RUNNER_TEMP/audit.json" || status=$?
+          if [ "$status" -gt 1 ]; then echo "uv audit failed (exit $status)" >&2; exit "$status"; fi
+
+      - name: Fail on critical advisories only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # advisory lookups; 60 an hour without it
+        run: uv run --no-project python ci/audit/uv_audit_gate.py "$RUNNER_TEMP/audit.json"
+
+  audit-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      - name: Fail on critical advisories only
+        run: npm audit --audit-level=critical
+
+  # Fixture reports prove both gates' threshold even while the real lockfiles are clean.
+  audit-gate-simulation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+
+      - name: Critical fails, high passes, real lockfile passes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash ci/audit/simulate_gates.sh

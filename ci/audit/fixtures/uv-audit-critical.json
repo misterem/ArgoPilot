@@ -1,0 +1,69 @@
+{
+  "schema": {
+    "version": "preview"
+  },
+  "summary": {
+    "audited_packages": 29,
+    "vulnerabilities": 3,
+    "adverse_statuses": 0
+  },
+  "vulnerabilities": [
+    {
+      "dependency": {
+        "name": "starlette",
+        "version": "0.46.2"
+      },
+      "id": "GHSA-2c2j-9gv5-cj73",
+      "display_id": "GHSA-2c2j-9gv5-cj73",
+      "aliases": [
+        "CVE-2025-54121",
+        "PYSEC-2026-1941"
+      ],
+      "summary": "Starlette has possible denial-of-service vector when parsing large files in multipart forms",
+      "link": "https://nvd.nist.gov/vuln/detail/CVE-2025-54121",
+      "fix_versions": [
+        "0.47.2"
+      ],
+      "published": "2025-07-21T19:34:23Z",
+      "modified": "2026-09-10T03:50:25.704876348Z"
+    },
+    {
+      "dependency": {
+        "name": "nltk",
+        "version": "3.10.3"
+      },
+      "id": "GHSA-x8q7-6c7m-52gw",
+      "display_id": "GHSA-x8q7-6c7m-52gw",
+      "aliases": [
+        "CVE-2026-128138"
+      ],
+      "summary": "NLTK incomplete fix: additional JVM/JAR sandbox bypass through unvalidated launcher tokens in java() command arguments",
+      "link": "https://github.com/advisories/GHSA-x8q7-6c7m-52gw",
+      "fix_versions": [
+        "3.10.4"
+      ],
+      "published": "2026-11-19T23:55:54Z",
+      "modified": "2026-11-19T23:55:54Z"
+    },
+    {
+      "dependency": {
+        "name": "starlette",
+        "version": "0.46.2"
+      },
+      "id": "PYSEC-2026-1941",
+      "display_id": "PYSEC-2026-1941",
+      "aliases": [
+        "CVE-2025-54121",
+        "GHSA-2c2j-9gv5-cj73"
+      ],
+      "summary": "Starlette has possible denial-of-service vector when parsing large files in multipart forms",
+      "link": "https://nvd.nist.gov/vuln/detail/CVE-2025-54121",
+      "fix_versions": [
+        "0.47.2"
+      ],
+      "published": "2026-07-07T16:02:58.086064Z",
+      "modified": "2026-07-07T17:47:58.806073973Z"
+    }
+  ],
+  "adverse_statuses": []
+}
