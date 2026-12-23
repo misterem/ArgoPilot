@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
     branches: [main]
-  # Merged code: the same checks, then registry-image publishes the image.
+  # Merged code: the same checks, then the images are published and deployed.
   push:
     branches: [main]
 
@@ -61,37 +61,47 @@ jobs:
           name: coverage-${{ matrix.service }}${{ matrix.database && format('-{0}', matrix.database) }}
           path: services/${{ matrix.service }}/htmlcov/
 
-  # The build also fails when uv.lock does not match pyproject.toml (uv sync --locked in the Dockerfile).
-  registry-image:
-    name: image (registry-service)
+  # A build also fails when its lockfile is stale (uv sync --locked, npm ci).
+  images:
+    name: image (${{ matrix.service }})
     # So an image is only published for a commit whose tests passed.
     needs: api-tests
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { service: registry-service, port: 8000, path: /health }
+          - { service: weather-service, port: 8001, path: /health }
+          - { service: planner-service, port: 8002, path: /health }
+          - { service: frontend, port: 3000, path: / }
     env:
-      IMAGE: registry-service:${{ github.sha }}
+      IMAGE: ${{ matrix.service }}:${{ github.sha }}
+      URL: http://127.0.0.1:${{ matrix.port }}${{ matrix.path }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Build the image
-        run: docker build -t "$IMAGE" services/registry-service
+        run: docker build -t "$IMAGE" services/${{ matrix.service }}
 
-      # /health does not use the database or S3; the settings only have to be present.
+      # These pages need no database or other service; the settings only have to be present.
       - name: Run it in the background
         run: >-
-          docker run -d --name registry -p 127.0.0.1:8000:8000
-          -e DATABASE_URL=sqlite:///unused.db -e AWS_REGION=us-east-1 -e AWS_S3_BUCKET=unused "$IMAGE"
+          docker run -d --name app -p 127.0.0.1:${{ matrix.port }}:${{ matrix.port }}
+          --env-file services/${{ matrix.service }}/.env.example "$IMAGE"
 
-      - name: Wait up to 30 seconds for /health
+      - name: Wait up to 30 seconds for an answer
         run: |
           deadline=$((SECONDS + 30))
-          until curl -fsS --max-time 2 http://127.0.0.1:8000/health; do
+          until curl -fsS -o /dev/null --max-time 2 "$URL"; do
             if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "No answer from /health within 30 seconds. Container log:" >&2
-              docker logs registry >&2
+              echo "No answer from $URL within 30 seconds. Container log:" >&2
+              docker logs app >&2
               exit 1
             fi
             sleep 1
           done
+          echo "$URL answers"
 
       - name: Push to Docker Hub
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -215,7 +225,7 @@ jobs:
   # skipped all count as not passing). A new test or audit job must be added to the matching `needs`.
   test:
     if: always()
-    needs: [api-tests, registry-image, ui-tests]
+    needs: [api-tests, images, ui-tests]
     runs-on: ubuntu-latest
     steps:
       - name: All test jobs passed
@@ -236,3 +246,10 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+
+  # Only merged code, and only once `test` passed, which includes publishing all four images.
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    uses: ./.github/workflows/deploy.yaml
+    secrets: inherit

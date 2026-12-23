@@ -17,6 +17,5 @@ htmlcov/
 .python-version
 *.db
 *.md
-*.service
 Dockerfile
 .dockerignore

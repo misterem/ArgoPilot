@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  // Set only by the Dockerfile: `next start` (production's systemd unit, Playwright) does not support standalone.
+  // Set only by the Dockerfile: `next start` (Playwright) does not support standalone.
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   cacheComponents: true,
   partialPrefetching: true,

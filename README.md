@@ -21,6 +21,21 @@ The demo plots' growing seasons are over, so their pages say "No plan: the seaso
 curl -X PATCH http://127.0.0.1:8000/v1/plots/c8f3d1b0-4d2e-5a1b-8b22-1d6e3f702002 -H 'content-type: application/json' -d '{"planting_date":"2026-08-11"}'
 ```
 
+## Run it in Docker
+
+`compose.yaml` runs the same stack and PostgreSQL from the images on Docker Hub. It is also what production runs. It needs only Docker:
+
+```bash
+cp .env.example .env    # then fill it in
+docker compose up -d --wait
+```
+
+Only http://localhost:3000 is published. To see a plan for North block, move its planting date into the season:
+
+```bash
+docker compose exec postgres psql -U postgres agropilot -c "UPDATE plots SET planting_date = to_char(current_date - 60, 'YYYY-MM-DD') WHERE name = 'North block'"
+```
+
 ## Services
 
 Each service lives in its own folder under `services/`, with its own README:
