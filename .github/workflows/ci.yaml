@@ -6,23 +6,29 @@ on:
 
 jobs:
   api-tests:
-    name: tests (${{ matrix.service }})
+    name: tests (${{ matrix.service }}${{ matrix.database && format(', {0}', matrix.database) }})
     runs-on: ubuntu-latest
+    # registry-service runs twice: on SQLite (day-to-day development) and on PostgreSQL (production).
     strategy:
       fail-fast: false
       matrix:
-        service: [registry-service, weather-service, planner-service]
-    # registry-service also runs every DB test against PostgreSQL; each xdist worker gets its own database.
+        service: [registry-service]
+        database: [sqlite, postgres]
+        include:
+          - service: weather-service
+          - service: planner-service
     services:
       postgres:
-        image: postgres:16
+        # An empty image name means the container is not started.
+        image: ${{ matrix.database == 'postgres' && 'postgres:17' || '' }}
         env:
-          POSTGRES_PASSWORD: pg
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: registry_test
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 15
     env:
-      TEST_POSTGRES_URL: ${{ matrix.service == 'registry-service' && 'postgresql://postgres:pg@127.0.0.1:5432/postgres' || '' }}
+      TEST_DATABASE_URL: ${{ matrix.database == 'postgres' && 'postgresql+psycopg://postgres:test@127.0.0.1:5432/registry_test' || '' }}
     defaults:
       run:
         working-directory: services/${{ matrix.service }}
@@ -37,14 +43,19 @@ jobs:
         run: uv sync --locked
 
       # Random order (pytest-randomly) and parallel workers; fail_under in pyproject.toml is the coverage bar.
+      # conftest.py reads DATABASE_URL for the `session` fixture and TEST_POSTGRES_URL for the `client` one;
+      # both empty means SQLite only.
       - name: Run tests with branch coverage
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+          TEST_POSTGRES_URL: ${{ env.TEST_DATABASE_URL }}
         run: uv run pytest -n auto --cov --cov-report=term --cov-report=html
 
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-${{ matrix.service }}
+          name: coverage-${{ matrix.service }}${{ matrix.database && format('-{0}', matrix.database) }}
           path: services/${{ matrix.service }}/htmlcov/
 
   # The grower's path in a real browser, against the whole stack with Open-Meteo faked and AWS unreachable.
