@@ -1,10 +1,19 @@
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import make_url, text
+from sqlalchemy import MetaData, create_engine, event, inspect, make_url, text
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+# The caller's DATABASE_URL, for the `session` fixture only. Kept in the environment because xdist workers
+# inherit it from the controller, where DATABASE_URL is already overwritten below.
+SESSION_DATABASE_URL = os.environ.setdefault(
+    "SESSION_DATABASE_URL", os.environ.get("DATABASE_URL") or "sqlite:///:memory:"
+)
 
 # main.py refuses to import without DATABASE_URL. Overwrite (not setdefault) any shell value with a file
 # that never exists, so a test that forgets to set its own URL gets 503, never a real database.
@@ -77,6 +86,49 @@ def client(request, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClie
         subprocess.run(["bash", str(SERVICE_DIR / "seed_registry.sh"), str(path)], check=True, capture_output=True)
         monkeypatch.setenv("DATABASE_URL", f"sqlite:///{path}")
     return TestClient(app)
+
+
+def _sqlite_session_engine(url: str):
+    # Not db.get_engine: its mode=rw file URLs cannot open an in-memory database.
+    engine = create_engine(url, poolclass=StaticPool)
+
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(dbapi_conn, _record):
+        dbapi_conn.execute("PRAGMA foreign_keys = ON")
+
+    return engine
+
+
+@pytest.fixture
+def session(worker_id: str) -> Iterator[Session]:
+    """A session on a fresh, empty database at DATABASE_URL (default: in-memory SQLite).
+
+    Never touches tables it did not create: on PostgreSQL everything lives in a schema of this xdist worker's own,
+    and a SQLite file that already has tables is refused. Use a SQLite file without `-n`: workers would share it."""
+    if make_url(SESSION_DATABASE_URL).get_backend_name() == "sqlite":
+        engine = _sqlite_session_engine(SESSION_DATABASE_URL)
+        with engine.begin() as conn:
+            if inspect(conn).get_table_names():
+                pytest.fail("DATABASE_URL already has tables; the session fixture needs an empty database")
+            load(conn, "schema.sql")
+        with Session(engine) as session:
+            yield session
+        created = MetaData()
+        created.reflect(engine)
+        created.drop_all(engine)
+    else:
+        schema = f"registry_session_{worker_id}"
+        url = make_url(SESSION_DATABASE_URL).update_query_dict({"options": f"-csearch_path={schema}"})
+        engine = db.get_engine(url.render_as_string(hide_password=False))
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')  # left by a killed run
+            conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+            load(conn, "schema.sql")
+        with Session(engine) as session:
+            yield session
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+    engine.dispose()
 
 
 @pytest.fixture
