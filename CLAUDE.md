@@ -13,7 +13,7 @@ AgroPilot helps growers manage crops. Services live under `services/`, each its 
 
 Production (EC2, user `ubuntu`, repo at `/home/ubuntu/ArgoPilot`): every push to `main` runs `.github/workflows/deploy.yaml`, which SSHes in, resets the repo to the run's commit and runs `deploy/deploy.sh` (installs Docker/uv/Node if missing, PostgreSQL 16 in Docker, writes every `.env` from scratch, installs the `*.service` units committed next to each service, health-checks all four). It must stay safe on a clean instance and on a re-run. Actions secrets: `EC2_HOST`, `EC2_SSH_KEY`, `POSTGRES_PASSWORD`. Only the frontend (3000) listens publicly.
 
-CI (`.github/workflows/ci.yaml`, every pull request into `main`): one job per Python service runs `uv run pytest -n auto --cov` (random order via pytest-randomly, branch coverage with `fail_under = 100` in each `pyproject.toml`, HTML report uploaded even on failure); registry's job runs twice (matrix `database`): `sqlite`, and `postgres` with a `postgres:17` service container at `TEST_DATABASE_URL`, passed to pytest as both `DATABASE_URL` and `TEST_POSTGRES_URL`. A `ui-tests` job runs the Playwright grower's path (`services/frontend/tests/`) in Chromium against the whole stack, with Open-Meteo faked (`tests/stack/fake-open-meteo.mjs`), AWS pointed at a dead endpoint, and North block replanted 60 days ago in a temp copy of the seed (its seeded season ended 2026-07-23). Audits fail only on **critical**: `npm audit --audit-level=critical` for the frontend; for each Python service `uv audit --output-format json` piped through `ci/audit/uv_audit_gate.py` (the report has no severity, so it looks each advisory up on GitHub/OSV: label "critical" or CVSS ≥ 9.0; an advisory with no severity found also fails). `ci/audit/simulate_gates.sh` proves both thresholds with the report fixtures in `ci/audit/fixtures/` (critical fails, high passes, real lockfile passes); never add a vulnerable package to a lockfile to test them.
+CI (`.github/workflows/ci.yaml`, every pull request into `main`): one job per Python service runs `uv run pytest -n auto --cov` (random order via pytest-randomly, branch coverage with `fail_under = 100` in each `pyproject.toml`, HTML report uploaded even on failure); registry's job runs twice (matrix `database`): `sqlite`, and `postgres` with a `postgres:17` service container at `TEST_DATABASE_URL`, passed to pytest as both `DATABASE_URL` and `TEST_POSTGRES_URL`. A `registry-image` job (after the tests) builds registry's Docker image, runs it and polls `/health` for up to 30 s; CI also runs on pushes to `main`, where that job then pushes `registry-service:<commit SHA>` to Docker Hub (secrets `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`). A `ui-tests` job runs the Playwright grower's path (`services/frontend/tests/`) in Chromium against the whole stack, with Open-Meteo faked (`tests/stack/fake-open-meteo.mjs`), AWS pointed at a dead endpoint, and North block replanted 60 days ago in a temp copy of the seed (its seeded season ended 2026-07-23). Audits fail only on **critical**: `npm audit --audit-level=critical` for the frontend; for each Python service `uv audit --output-format json` piped through `ci/audit/uv_audit_gate.py` (the report has no severity, so it looks each advisory up on GitHub/OSV: label "critical" or CVSS ≥ 9.0; an advisory with no severity found also fails). `ci/audit/simulate_gates.sh` proves both thresholds with the report fixtures in `ci/audit/fixtures/` (critical fails, high passes, real lockfile passes); never add a vulnerable package to a lockfile to test them.
 
 Whole stack, from the repo root: `uv run start.py` (setup + all four services, Ctrl+C stops all; PyCharm run configuration "Start AgroPilot"). It never overwrites `.env` files and never creates tables in PostgreSQL. Per-service commands below.
 
@@ -70,6 +70,24 @@ npm test                                  # Vitest: src/lib/*.test.ts
 npm run test:e2e                          # Playwright (tests/): starts its own offline stack on 18000-18002/13000, fake Open-Meteo on 18090; `-- --ui` to watch
 npm run lint && npm run build
 ```
+
+### Docker
+
+Each service has a multi-stage `Dockerfile` and a `.dockerignore`; production does not use the images yet (`deploy.sh` still runs systemd units). Containers on the `agropilot` network reach each other by container name, so only what the host opens needs `-p`. From `services/`:
+
+```bash
+for s in registry-service weather-service planner-service frontend; do docker build -t $s $s; done
+docker network create agropilot
+docker run -d --name postgres --network agropilot -e POSTGRES_PASSWORD=local-only -e POSTGRES_DB=registry postgres:16
+REGISTRY_ENV=(-e DATABASE_URL=postgresql://postgres:local-only@postgres:5432/registry -e AWS_REGION=us-east-1 -e AWS_S3_BUCKET=not-configured)
+docker run --rm --network agropilot "${REGISTRY_ENV[@]}" registry-service python scripts/setup_db.py   # once, when postgres is up
+docker run -d --name registry-service --network agropilot "${REGISTRY_ENV[@]}" registry-service
+docker run -d --name weather-service --network agropilot --env-file weather-service/.env.example weather-service
+docker run -d --name planner-service --network agropilot -p 127.0.0.1:8002:8002 --env-file planner-service/.env.example -e REGISTRY_URL=http://registry-service:8000 -e WEATHER_URL=http://weather-service:8001 planner-service
+docker run -d --name frontend --network agropilot -p 127.0.0.1:3000:3000 -e REGISTRY_URL=http://registry-service:8000 -e WEATHER_URL=http://weather-service:8001 -e PLANNER_URL=http://planner-service:8002 frontend
+```
+
+The frontend's Dockerfile sets `NEXT_OUTPUT=standalone`; leave it unset elsewhere, because `next start` (systemd unit, Playwright) does not support standalone output.
 
 The Python services have no linter or formatter configured; the frontend uses ESLint.
 
