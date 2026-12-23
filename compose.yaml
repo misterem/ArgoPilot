@@ -1,0 +1,91 @@
+# The whole AgroPilot stack, from images on Docker Hub. Settings that differ per machine come from .env
+# (see .env.example). Containers reach each other by service name; only the frontend is published.
+name: agropilot
+
+# Defaults for the healthchecks: a service gets 30 s to start before failures count.
+x-health: &health
+  interval: 5s
+  timeout: 5s
+  retries: 5
+  start_period: 30s
+
+services:
+  postgres:
+    image: postgres:16
+    # Fixed name: it is also the pre-Compose container's name, so two servers can never share the volume.
+    container_name: agropilot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: agropilot
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      <<: *health
+      # -h 127.0.0.1: true only for the real server, not the temporary one used while initialising.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "agropilot"]
+
+  registry-service:
+    image: ${DOCKERHUB_USERNAME:?set it in .env}/registry-service:${TAG:?set it in .env}
+    restart: unless-stopped
+    # Create the tables and seed on an empty database (setup_db.py exits 1 when they already exist), then serve.
+    command: ["sh", "-c", "python scripts/setup_db.py || [ $$? -eq 1 ] && exec uvicorn main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      DATABASE_URL: postgresql://postgres@postgres:5432/agropilot
+      # Read by the PostgreSQL driver; kept out of the URL, where special characters would need encoding.
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      AWS_REGION: us-east-1
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:?set it in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      <<: *health
+      # Not /health: listing farms also proves that the database, its password and its tables work.
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/v1/farms', timeout=4)"]
+
+  weather-service:
+    image: ${DOCKERHUB_USERNAME}/weather-service:${TAG}
+    restart: unless-stopped
+    environment:
+      PROVIDER_BASE_URL: https://api.open-meteo.com
+      PROVIDER_API_KEY: ""
+      PROVIDER_TIMEOUT_S: 5
+      PROVIDER_RETRIES: 2
+      PROVIDER_RETRY_BACKOFF_S: 0.5
+      FORECAST_FRESH_HOURS: 3
+      FORECAST_MAX_STALE_HOURS: 24
+      RETRY_AFTER_S: 60
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8001/health', timeout=4)"]
+
+  planner-service:
+    image: ${DOCKERHUB_USERNAME}/planner-service:${TAG}
+    restart: unless-stopped
+    environment:
+      REGISTRY_URL: http://registry-service:8000
+      WEATHER_URL: http://weather-service:8001
+      REGISTRY_TIMEOUT_S: 5
+      WEATHER_TIMEOUT_S: 20
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8002/health', timeout=4)"]
+
+  frontend:
+    image: ${DOCKERHUB_USERNAME}/frontend:${TAG}
+    restart: unless-stopped
+    # All interfaces: growers open it from their phones.
+    ports: ["3000:3000"]
+    # Used by the Next.js server only, so container names work; the browser never calls these.
+    environment:
+      REGISTRY_URL: http://registry-service:8000
+      WEATHER_URL: http://weather-service:8001
+      PLANNER_URL: http://planner-service:8002
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+
+volumes:
+  pgdata:
+    name: agropilot-pgdata

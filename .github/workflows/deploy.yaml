@@ -1,8 +1,8 @@
 name: deploy
 
+# Called by ci.yaml on pushes to main, after the tests passed and the images are on Docker Hub.
 on:
-  push:
-    branches: [main]
+  workflow_call:
 
 # One deploy at a time: a second merge waits for the first deploy to finish.
 concurrency:
@@ -12,30 +12,48 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Deploy the AgroPilot stack
-        uses: appleboy/ssh-action@v1.2.5
+      - uses: actions/checkout@v7
+
+      - name: Set up SSH
         env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/agropilot
+          cat > ~/.ssh/config <<EOF
+          Host instance
+            HostName $EC2_HOST
+            User ubuntu
+            IdentityFile ~/.ssh/agropilot
+            StrictHostKeyChecking accept-new
+            ServerAliveInterval 30
+          EOF
+
+      # All the instance needs. The images are this commit's, so re-running an old run rolls back.
+      - name: Copy compose.yaml and .env
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          DEPLOY_SHA: ${{ github.sha }}
-          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ubuntu
-          key: ${{ secrets.EC2_SSH_KEY }}
-          envs: POSTGRES_PASSWORD,DEPLOY_SHA,REPO_URL
-          # The first run on a clean instance installs Docker, uv and Node and builds the frontend.
-          command_timeout: 30m
-          # Only enough to get this run's commit onto the instance; deploy/deploy.sh (from that same
-          # commit) does the rest, so re-running an old green run rolls back the whole stack.
-          script: |
-            set -e
-            command -v git >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq git; }
-            [ -d /home/ubuntu/ArgoPilot/.git ] || git clone "$REPO_URL" /home/ubuntu/ArgoPilot
-            cd /home/ubuntu/ArgoPilot
-            git fetch origin "$DEPLOY_SHA"
-            git reset --hard "$DEPLOY_SHA"
-            bash deploy/deploy.sh
+          AWS_S3_BUCKET: max-agropilot-photos
+          TAG: ${{ github.sha }}
+        run: |
+          umask 077
+          mkdir bundle
+          cp compose.yaml bundle/
+          for name in DOCKERHUB_USERNAME POSTGRES_PASSWORD AWS_S3_BUCKET TAG; do
+            value=${!name}
+            [ -n "$value" ] || { echo "$name is empty (Actions secret)" >&2; exit 1; }
+            # Single quotes: taken literally by Compose, so "$" and "#" are safe.
+            printf "%s='%s'\n" "$name" "${value//\'/\\\'}"
+          done > bundle/.env
+          tar -C bundle -c compose.yaml .env | ssh instance 'mkdir -p ~/agropilot && tar -x -C ~/agropilot'
+
+      - name: Start the stack
+        run: ssh instance 'bash -s' < deploy/deploy.sh
 
       # From outside AWS: the security group must let growers reach the frontend, and only the frontend.
       - name: Check from the internet
