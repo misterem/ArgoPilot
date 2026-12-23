@@ -1,0 +1,22 @@
+# Secrets and local settings: configuration comes from `docker run -e` / `--env-file`
+.env
+.env.*
+
+# Rebuilt inside the image
+.venv/
+__pycache__/
+
+# Not needed at run time
+tests/
+docs/
+htmlcov/
+.coverage
+.pytest_cache/
+.DS_Store
+.gitignore
+.python-version
+*.db
+*.md
+*.service
+Dockerfile
+.dockerignore
